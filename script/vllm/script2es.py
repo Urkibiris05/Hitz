@@ -5,9 +5,24 @@ from pathlib import Path
 import requests
 
 
-VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8000/v1").rstrip("/")
+VLLM_BASE_URL = os.getenv("VLLM_BASE_URL")
 VLLM_API_KEY = os.getenv("VLLM_API_KEY")
-VLLM_MODEL = os.getenv("VLLM_MODEL", "google/gemma-3-12b-it")
+DIARIZATION_BASE_URL = os.getenv(
+    "VLLM_DIARIZATION_BASE_URL",
+    VLLM_BASE_URL or "http://localhost:8000/v1",
+).rstrip("/")
+EVALUATION_BASE_URL = os.getenv(
+    "VLLM_EVALUATION_BASE_URL",
+    VLLM_BASE_URL or "http://localhost:8001/v1",
+).rstrip("/")
+DIARIZATION_API_KEY = os.getenv("VLLM_DIARIZATION_API_KEY", VLLM_API_KEY)
+EVALUATION_API_KEY = os.getenv("VLLM_EVALUATION_API_KEY", VLLM_API_KEY)
+DIARIZATION_MODEL = os.getenv(
+    "VLLM_DIARIZATION_MODEL", "google/gemma-3-12b-it"
+)
+EVALUATION_MODEL = os.getenv(
+    "VLLM_EVALUATION_MODEL", "openai/gpt-oss-120b"
+)
 
 EVALUATION_CRITERIA = """
 {
@@ -110,14 +125,14 @@ EVALUATION_CRITERIA = """
 """
 
 
-def chat_with_vllm(messages):
+def chat_with_vllm(messages, model, base_url, api_key):
     headers = {"Content-Type": "application/json"}
-    if VLLM_API_KEY:
-        headers["Authorization"] = f"Bearer {VLLM_API_KEY}"
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     response = requests.post(
-        f"{VLLM_BASE_URL}/chat/completions",
-        json={"model": VLLM_MODEL, "messages": messages},
+        f"{base_url}/chat/completions",
+        json={"model": model, "messages": messages},
         headers=headers,
         timeout=600,
     )
@@ -126,7 +141,7 @@ def chat_with_vllm(messages):
 
 
 def diarize_text(plain_text):
-    print(f"Diarización con vLLM (modelo: {VLLM_MODEL})...")
+    print(f"Diarización con vLLM (modelo: {DIARIZATION_MODEL})...")
     prompt = f"""
     Te voy a mandar una conversación entre medico y paciente, y necesito que me digas quien de los dos es el que
     esta diciendo cada linea de la conversación. Como output, quiero que me devuelvas la propia conversación pero
@@ -135,11 +150,16 @@ def diarize_text(plain_text):
 
     {plain_text}
     """
-    return chat_with_vllm([{"role": "user", "content": prompt}])
+    return chat_with_vllm(
+        [{"role": "user", "content": prompt}],
+        DIARIZATION_MODEL,
+        DIARIZATION_BASE_URL,
+        DIARIZATION_API_KEY,
+    )
 
 
 def evaluate(texto_estructurado):
-    print(f"Evaluación clínica con vLLM (modelo: {VLLM_MODEL})...")
+    print(f"Evaluación clínica con vLLM (modelo: {EVALUATION_MODEL})...")
     prompt = f"""Te voy a mandar unos criterios que sirven para evaluar como de correctamente sigue un medico su protocolo a la hora de consultar a un paciente. Junto con los criterios, te voy a mandar una conversacion entre un medico y un paciente.
     Basandote en los criterios, quiero que me evalues la puntuación que consigue el medico en esta conversación.
     Criterios:
@@ -147,17 +167,30 @@ def evaluate(texto_estructurado):
     Ahi te va la conversación:
     {texto_estructurado}
     """
-    return chat_with_vllm([{"role": "user", "content": prompt}])
+    return chat_with_vllm(
+        [{"role": "user", "content": prompt}],
+        EVALUATION_MODEL,
+        EVALUATION_BASE_URL,
+        EVALUATION_API_KEY,
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Diariza y evalúa transcripciones usando un servidor vLLM."
+        description="Diariza y evalúa transcripciones de texto usando un servidor vLLM.",
+        epilog=(
+            "Ejemplos:\n"
+            "  python3 script/vllm/script2es.py /ruta/transcripcion.srt\n"
+            "  python3 script/vllm/script2es.py /ruta/transcripciones -o /ruta/resultados\n\n"
+            "Configura VLLM_DIARIZATION_MODEL y VLLM_DIARIZATION_BASE_URL para diarización;\n"
+            "VLLM_EVALUATION_MODEL y VLLM_EVALUATION_BASE_URL para evaluación."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "transcripciones",
         type=Path,
-        help="Archivo .txt de transcripción o carpeta con archivos .txt.",
+        help="Archivo de transcripción de texto (cualquier extensión) o carpeta con transcripciones.",
     )
     parser.add_argument(
         "-o",
@@ -169,15 +202,13 @@ def main():
 
     source = args.transcripciones
     if source.is_file():
-        if source.suffix.lower() != ".txt":
-            parser.error("El archivo de entrada debe tener extensión .txt.")
         transcript_files = [source]
         default_output_dir = source.parent / f"{source.stem}_vllm_resultados"
     elif source.is_dir():
-        transcript_files = sorted(source.glob("*.txt"))
+        transcript_files = sorted(path for path in source.iterdir() if path.is_file())
         default_output_dir = source.parent / f"{source.name}_vllm_resultados"
         if not transcript_files:
-            parser.error(f"No hay archivos .txt en {source}.")
+            parser.error(f"No hay archivos de transcripción en {source}.")
     else:
         parser.error(f"No existe el archivo o carpeta: {source}")
 
