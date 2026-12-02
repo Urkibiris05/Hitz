@@ -1,8 +1,33 @@
 import os
 import sys
 from pathlib import Path
-import ollama
+import requests
 import whisper
+
+VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8000/v1").rstrip("/")
+VLLM_API_KEY = os.getenv("VLLM_API_KEY")
+DIARIZATION_MODEL = os.getenv(
+   "VLLM_DIARIZATION_MODEL", "google/gemma-3-12b-it"
+)
+EVALUATION_MODEL = os.getenv(
+   "VLLM_EVALUATION_MODEL", "openai/gpt-oss-120b"
+)
+
+
+def chat_with_vllm(llm_model, messages):
+   headers = {"Content-Type": "application/json"}
+   if VLLM_API_KEY:
+      headers["Authorization"] = f"Bearer {VLLM_API_KEY}"
+
+   response = requests.post(
+      f"{VLLM_BASE_URL}/chat/completions",
+      json={"model": llm_model, "messages": messages},
+      headers=headers,
+      timeout=600,
+   )
+   response.raise_for_status()
+   return response.json()["choices"][0]["message"]["content"]
+
 
 def transcribe_audio(audio_path, whisper_model):
    print(f"Whisper eredua kargatzen ({whisper_model})...")
@@ -13,7 +38,7 @@ def transcribe_audio(audio_path, whisper_model):
    return result['text']
 
 def diarize_text(plain_text, llm_model):
-   print(f"Diarizazioa abiarazten Ollama-rekin (eredua: {llm_model})...")
+   print(f"Diarizazioa abiarazten vLLM-rekin (eredua: {llm_model})...")
 
    prompt_diarization = f"""
    Te voy a mandar una conversación entre medico y paciente, y necesito que me digas quien de los dos es el que
@@ -24,11 +49,9 @@ def diarize_text(plain_text, llm_model):
     {plain_text}
     """
     
-   response = ollama.chat(model=llm_model, messages=[
+   return chat_with_vllm(llm_model, [
         {'role': 'user', 'content': prompt_diarization}
     ])
-    
-   return response['message']['content']
 
 def calculate_wer_with_llm(reference_text, transcription, llm_model):
    print("WER kalkulatzen LLM batekin...")
@@ -47,16 +70,14 @@ def calculate_wer_with_llm(reference_text, transcription, llm_model):
    Como respuesta, devuelveme el porcentaje de WER, y debajo, el desglose de los errores que se han cometido (palabras correctas, palabras mal transcritas, palabras añadidas y palabras omitidas).
    """
 
-   response = ollama.chat(
-      model = llm_model, messages=[
+   return chat_with_vllm(
+      llm_model, [
          {'role':'user', 'content': prompt}
       ]
    )
 
-   return response['message']['content']
-
 def evaluate(texto_estructurado, llm_model):
-   print(f"Ebaluazio klinikoa hasten Ollama-rekin (eredua: {llm_model})...")
+   print(f"Ebaluazio klinikoa hasten vLLM-rekin (eredua: {llm_model})...")
 
    prompt = f"""Te voy a mandar unos criterios que sirven para evaluar como de correctamente sigue un medico su protocolo a la hora de consultar a un paciente. Junto con los criterios, te voy a mandar una conversacion entre un medico y un paciente.
    Basandote en los criterios, quiero que me evalues la puntuación que consigue el medico en esta conversación.
@@ -252,11 +273,9 @@ def evaluate(texto_estructurado, llm_model):
    {texto_estructurado}
    """
 
-   response = ollama.chat(model=llm_model, messages=[
+   return chat_with_vllm(llm_model, [
       {'role': 'user', 'content': prompt}
    ])
-   
-   return response['message']['content']
 
 if __name__ == "__main__":
    if len(sys.argv) < 3:
@@ -266,8 +285,8 @@ if __name__ == "__main__":
    audio_directory = sys.argv[1]
    reference_directory = sys.argv[2]
 
-   diarization_model = 'gemma3:12b-cloud'
-   evaluation_model = 'gpt-oss:120b-cloud'
+   diarization_model = DIARIZATION_MODEL
+   evaluation_model = EVALUATION_MODEL
 
    audios = Path(audio_directory)
 
@@ -286,7 +305,7 @@ if __name__ == "__main__":
 
          generated_text = transcribe_audio(audio_file, 'medium')
 
-         wer_percentage = calculate_wer_with_llm(reference_transcription, generated_text, 'gpt-oss:120b-cloud') #qwen3-vl:235b-cloud
+         wer_percentage = calculate_wer_with_llm(reference_transcription, generated_text, evaluation_model)
          print(f"WER ehunekoa {base_name} transkribaketarako: {wer_percentage}")
          
          diarized_text = diarize_text(generated_text, diarization_model)
