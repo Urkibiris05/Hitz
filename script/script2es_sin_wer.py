@@ -2,13 +2,7 @@ import os
 import sys
 from pathlib import Path
 
-from script2es import (
-    DIARIZATION_MODEL,
-    EVALUATION_MODEL,
-    diarize_text,
-    evaluate,
-    transcribe_audio,
-)
+from script2es import diarize_text, evaluate, transcribe_audio
 
 
 if __name__ == "__main__":
@@ -19,8 +13,8 @@ if __name__ == "__main__":
    audio_directory = sys.argv[1]
    reference_directory = sys.argv[2]
 
-   diarization_model = DIARIZATION_MODEL
-   evaluation_model = EVALUATION_MODEL
+   diarization_model = 'gemma3:12b-cloud'
+   evaluation_model = 'gpt-oss:120b-cloud'
 
    audios = Path(audio_directory)
 
